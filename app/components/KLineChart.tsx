@@ -22,6 +22,8 @@ import enUS from 'date-fns/locale/en-US'
 import zhCN from 'date-fns/locale/zh-CN'
 import toast from "react-hot-toast";
 
+import { calculateEMA, calculateSMA } from "@/lib/indicators";
+
 // ── 共享 OHLC 类型，含前收盘价 ───────────────────────────────────────────────
 export type OHLCWithPrevClose = {
     open: number;
@@ -35,41 +37,6 @@ export type OHLCWithPrevClose = {
 const findClosestPoint = (data: OhlcData[], targetTime: number): OhlcData | null => {
     if (!data.length) return null;
     return data.find(d => d.time === targetTime) || null;
-};
-
-// Compute Exponential Moving Average (EMA)
-const calculateEMA = (data: OhlcData[], period: number): OhlcData[] => {
-    const ema: OhlcData[] = [];
-    const k = 2 / (period + 1);
-    let previousEMA = data[0].close;
-
-    for (let i = 0; i < data.length; i++) {
-        const current = data[i];
-        const currentEMA = current.close * k + previousEMA * (1 - k);
-        // @ts-expect-error: adding 'value' for LineSeries
-        ema.push({...current, value: currentEMA});
-        previousEMA = currentEMA;
-    }
-
-    return ema;
-};
-
-// Compute Simple Moving Average (SMA)
-const calculateSMA = (data: OhlcData[], period: number): OhlcData[] => {
-    const sma: OhlcData[] = [];
-    for (let i = 0; i < data.length; i++) {
-        if (i < period - 1) continue;
-
-        let sum = 0;
-        for (let j = 0; j < period; j++) {
-            sum += data[i - j].close;
-        }
-        const avg = sum / period;
-
-        // @ts-expect-error: adding 'value' for LineSeries
-        sma.push({ ...data[i], value: avg });
-    }
-    return sma;
 };
 
 // 从 K 线数据中自动检测价格精度（小数位数），最少 2 位
@@ -340,6 +307,8 @@ export default function KLineChart({ symbol, onAnalysisDataAction, onCrosshairMo
             }
 
             // ── 更新均线（只 update 最新一个点，不做全量 setData）────────────────
+            // 实时点是"形成中"的 bar，仅作图表预览；服务端返回的历史序列只含已收盘
+            // bar，重新加载后以服务端为准。该点不进入任何交易决策/持久化路径。
             const latestKline = klineDataRef.current;
 
             if (eam5SeriesRef.current && latestKline.length >= 1) {

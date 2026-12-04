@@ -328,6 +328,14 @@ export default function Chart() {
                                 <div>{analysisData.training_model_signal}</div>
                             </div>
                             <div className="flex justify-between">
+                                <div><strong>Model Confidence:</strong></div>
+                                <div className="font-medium">
+                                    {typeof analysisData.training_model_confidence === 'number'
+                                        ? (analysisData.training_model_confidence * 100).toFixed(1) + '%'
+                                        : '--'}
+                                </div>
+                            </div>
+                            <div className="flex justify-between">
                                 <div><strong>Patterns:</strong></div>
                                 <div>
                                     {Array.isArray(analysisData.patterns) && analysisData.patterns.length > 0
