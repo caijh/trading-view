@@ -5,6 +5,7 @@ import { FaSyncAlt, FaGlasses } from "react-icons/fa";
 import toast from "react-hot-toast";
 import TradingRecordList from "@/app/components/TradingRecordList";
 import AccountList from "@/app/components/AccountList";
+import { MARKET_INDICES, type WatchlistSymbol } from "@/lib/marketIndices";
 
 // 定义股票数据接口，以匹配 API 返回的结构
 interface StockData {
@@ -32,7 +33,7 @@ interface MappedStock {
     signal: number;
 }
 
-export default function StockList({onSelectAction}: { onSelectAction: (stock: MappedStock) => void }) {
+export default function StockList({onSelectAction}: { onSelectAction: (stock: WatchlistSymbol) => void }) {
     const [query, setQuery] = useState("");
     const [strategyFilter, setStrategyFilter] = useState<"All" | "Long" | "Short">("All");
     const [sortBy, setSortBy] = useState("Profit");
@@ -294,6 +295,14 @@ export default function StockList({onSelectAction}: { onSelectAction: (stock: Ma
             });
     }, [query, sortBy, strategyFilter, stocks]);
 
+    // Index 分组：只按搜索过滤，不参与策略过滤和排序
+    const filteredIndices = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        return MARKET_INDICES.filter(
+            (s) => s.ticker.toLowerCase().includes(q) || s.name.toLowerCase().includes(q),
+        );
+    }, [query]);
+
     return (
         <div className="bg-white rounded-lg shadow-sm overflow-hidden h-full flex flex-col">
             <div className="px-5 py-4 border-b border-slate-200">
@@ -324,108 +333,140 @@ export default function StockList({onSelectAction}: { onSelectAction: (stock: Ma
                 </div>
             </div>
 
-            {/* 根据加载和错误状态显示不同的内容 */}
-            {loading ? (
-                <div className="p-3 text-center text-sm text-slate-500 flex-1 flex items-center justify-center">
-                    <div className="flex items-center justify-center gap-2">
-                        <svg className="w-4 h-4 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                        </svg>
-                        加载中...
-                    </div>
-                </div>
-            ) : error ? (
-                <div className="p-3 text-center text-sm text-red-500 flex-1 flex flex-col items-center justify-center">
-                    <div className="flex items-center justify-center gap-2 mb-2">
-                        <svg className="w-4 h-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                        </svg>
-                        {error}
-                    </div>
-                    <button
-                        onClick={reloadStocks}
-                        className="text-xs text-blue-500 hover:text-blue-600 flex items-center gap-1"
-                    >
-                        <FaSyncAlt />
-                        重试
-                    </button>
-                </div>
-            ) : filtered.length > 0 ? (
-                <ul className="divide-y flex-1 overflow-y-auto">
-                    {filtered.map((s) => (
-                        <li key={s.ticker} className="p-3 hover:bg-slate-50 cursor-pointer" onClick={() => onSelectAction(s)}>
-                            <div className="flex items-center justify-between">
-                                <div>
-                                    <div className="flex items-center">
-                                        <span
-                                            className={`w-2.5 h-2.5 rounded-full mr-2 ${s.holding ? 'bg-red-500' : 'bg-white border-2 border-gray-300'}`}
-                                        />
-                                        <div className="font-medium flex items-center">
-                                            <span className="mr-2" style={{ minWidth: '80px' }}>
-                {s.ticker}
-            </span>
-                                            {s.strategy_type === 'Long' && (
-                                                <span className="ml-2 px-1.5 py-0.5 text-xs bg-blue-100 text-blue-800 rounded inline-block">
-                    Long
-                </span>
-                                            )}
-                                            {s.strategy_type === 'Short' && (
-                                                <span className="ml-2 px-1.5 py-0.5 text-xs bg-purple-100 text-purple-800 rounded inline-block">
-                    Short
-                </span>
-                                            )}
-                                            {(() => {
-                                                const suggestion = getActionSuggestion(s.strategy_type, s.holding, s.signal);
-                                                return suggestion ? (
-                                                    <span className={`ml-2 px-1.5 py-0.5 text-xs rounded ${getActionSuggestionStyle(suggestion)}`}>
-                        {suggestion}
-                    </span>
-                                                ) : null;
-                                            })()}
-                                        </div>
-                                    </div>
-                                    <div className="text-xs text-slate-400 mt-1">
-                                        · {s.strategy_name} {s.name}
-                                    </div>
-                                </div>
-                                <div className="text-right space-y-1">
-                                    {/* Entry 与价格同一行 */}
-                                    <div className="flex items-center justify-end gap-1 text-sm">
-                                        <span className="text-slate-500">Entry:</span>
-                                        <span className="font-semibold text-slate-800">
-                                            {s.price.toFixed(2)}
+            {/* Index + Stock 分组列表 */}
+            <div className="flex-1 min-h-0 overflow-y-auto">
+                {filteredIndices.length > 0 && (
+                    <section>
+                        <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400 bg-slate-50 border-y border-slate-100">
+                            Index ({filteredIndices.length})
+                        </div>
+                        <ul className="divide-y">
+                            {filteredIndices.map((s) => (
+                                <li
+                                    key={s.ticker}
+                                    className="p-3 hover:bg-slate-50 cursor-pointer"
+                                    onClick={() => onSelectAction(s)}
+                                >
+                                    <div className="font-medium flex items-center">
+                                        <span className="mr-2" style={{ minWidth: '80px' }}>
+                                            {s.ticker}
                                         </span>
-                                        {/* 利润百分比 */}
-                                        <div className={`text-sm font-medium ${parseFloat(calculateProfitPercentage(s.price, s.take_profit, s.strategy_type)) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                                            {calculateProfitPercentage(s.price, s.take_profit, s.strategy_type)}%
-                                        </div>
-                                        {/* 亏损百分比 */}
-                                        <div className={`text-sm font-medium ${parseFloat(calculateLossPercentage(s.price, s.stop_loss, s.strategy_type)) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                                            {calculateLossPercentage(s.price, s.stop_loss, s.strategy_type)}%
-                                        </div>
+                                        <span className="text-xs text-slate-400">{s.name}</span>
                                     </div>
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )}
 
+                <section>
+                    <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400 bg-slate-50 border-y border-slate-100">
+                        Stock ({filtered.length})
+                    </div>
 
-                                    {/* TP / SL */}
-                                    <div className="flex justify-end gap-2 text-sm">
-                                        <span className="px-1.5 py-0.5 rounded bg-green-50 text-green-600">
-                                            {s.take_profit.toFixed(2)}
-                                        </span>
-                                        <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-600">
-                                            {s.stop_loss.toFixed(2)}
-                                        </span>
-                                    </div>
-                                </div>
+                    {loading ? (
+                        <div className="p-6 text-center text-sm text-slate-500 flex items-center justify-center">
+                            <div className="flex items-center justify-center gap-2">
+                                <svg className="w-4 h-4 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                </svg>
+                                加载中...
                             </div>
-                        </li>
-                    ))}
-                </ul>
-            ) : (
-                <div className="p-3 text-center text-sm text-slate-500 flex-1 flex items-center justify-center">
-                    未找到股票数据
-                </div>
-            )}
+                        </div>
+                    ) : error ? (
+                        <div className="p-6 text-center text-sm text-red-500 flex flex-col items-center justify-center">
+                            <div className="flex items-center justify-center gap-2 mb-2">
+                                <svg className="w-4 h-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                </svg>
+                                {error}
+                            </div>
+                            <button
+                                onClick={reloadStocks}
+                                className="text-xs text-blue-500 hover:text-blue-600 flex items-center gap-1"
+                            >
+                                <FaSyncAlt />
+                                重试
+                            </button>
+                        </div>
+                    ) : filtered.length > 0 ? (
+                        <ul className="divide-y">
+                            {filtered.map((s) => (
+                                <li key={s.ticker} className="p-3 hover:bg-slate-50 cursor-pointer" onClick={() => onSelectAction(s)}>
+                                    <div className="flex items-center justify-between">
+                                        <div>
+                                            <div className="flex items-center">
+                                                <span
+                                                    className={`w-2.5 h-2.5 rounded-full mr-2 ${s.holding ? 'bg-red-500' : 'bg-white border-2 border-gray-300'}`}
+                                                />
+                                                <div className="font-medium flex items-center">
+                                                    <span className="mr-2" style={{ minWidth: '80px' }}>
+                        {s.ticker}
+                    </span>
+                                                    {s.strategy_type === 'Long' && (
+                                                        <span className="ml-2 px-1.5 py-0.5 text-xs bg-blue-100 text-blue-800 rounded inline-block">
+                            Long
+                        </span>
+                                                    )}
+                                                    {s.strategy_type === 'Short' && (
+                                                        <span className="ml-2 px-1.5 py-0.5 text-xs bg-purple-100 text-purple-800 rounded inline-block">
+                            Short
+                        </span>
+                                                    )}
+                                                    {(() => {
+                                                        const suggestion = getActionSuggestion(s.strategy_type, s.holding, s.signal);
+                                                        return suggestion ? (
+                                                            <span className={`ml-2 px-1.5 py-0.5 text-xs rounded ${getActionSuggestionStyle(suggestion)}`}>
+                                {suggestion}
+                            </span>
+                                                        ) : null;
+                                                    })()}
+                                                </div>
+                                            </div>
+                                            <div className="text-xs text-slate-400 mt-1">
+                                                · {s.strategy_name} {s.name}
+                                            </div>
+                                        </div>
+                                        <div className="text-right space-y-1">
+                                            {/* Entry 与价格同一行 */}
+                                            <div className="flex items-center justify-end gap-1 text-sm">
+                                                <span className="text-slate-500">Entry:</span>
+                                                <span className="font-semibold text-slate-800">
+                                                    {s.price.toFixed(2)}
+                                                </span>
+                                                {/* 利润百分比 */}
+                                                <div className={`text-sm font-medium ${parseFloat(calculateProfitPercentage(s.price, s.take_profit, s.strategy_type)) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                                                    {calculateProfitPercentage(s.price, s.take_profit, s.strategy_type)}%
+                                                </div>
+                                                {/* 亏损百分比 */}
+                                                <div className={`text-sm font-medium ${parseFloat(calculateLossPercentage(s.price, s.stop_loss, s.strategy_type)) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                                                    {calculateLossPercentage(s.price, s.stop_loss, s.strategy_type)}%
+                                                </div>
+                                            </div>
+
+
+                                            {/* TP / SL */}
+                                            <div className="flex justify-end gap-2 text-sm">
+                                                <span className="px-1.5 py-0.5 rounded bg-green-50 text-green-600">
+                                                    {s.take_profit.toFixed(2)}
+                                                </span>
+                                                <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-600">
+                                                    {s.stop_loss.toFixed(2)}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </li>
+                            ))}
+                        </ul>
+                    ) : (
+                        <div className="p-6 text-center text-sm text-slate-500">
+                            {query.trim() ? "没有匹配的股票" : "未找到股票数据"}
+                        </div>
+                    )}
+                </section>
+            </div>
 
             <div className="p-3 text-center text-xs text-slate-400 flex items-center justify-center gap-4 border-t">
                 <div className="flex items-center gap-2">
