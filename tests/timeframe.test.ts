@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mergeRealtimeBar, parseTimeframe, periodKey, TIMEFRAMES } from "../lib/timeframe.ts";
+import { isIntraday, mergeRealtimeBar, parseTimeframe, periodKey, TIMEFRAMES } from "../lib/timeframe.ts";
 
 // 图表时间戳是"挂钟时间按 UTC 编码"的秒数（见 KLineChart getTime）
 const ts = (y: number, m: number, d: number) => Date.UTC(y, m - 1, d, 9, 30) / 1000;
@@ -15,7 +15,21 @@ test("parseTimeframe accepts values and labels, falls back to day", () => {
     assert.equal(parseTimeframe("day"), "day");
     assert.equal(parseTimeframe(null), "day");
     assert.equal(parseTimeframe("min60"), "day");
-    assert.deepEqual(TIMEFRAMES.map((t) => t.label), ["1D", "1W", "1M"]);
+    assert.deepEqual(TIMEFRAMES.map((t) => t.label), ["5m", "15m", "30m", "1H", "1D", "1W", "1M"]);
+});
+
+test("intraday: parses aliases and groups by minute bucket", () => {
+    assert.equal(parseTimeframe("5m"), "5min");
+    assert.equal(parseTimeframe("15MIN"), "15min");
+    assert.equal(parseTimeframe("60m"), "60min");
+    assert.equal(parseTimeframe("1h"), "60min");
+    assert.equal(isIntraday("60min"), true);
+    assert.equal(isIntraday("day"), false);
+
+    const at = (h: number, m: number) => Date.UTC(2026, 11, 9, h, m) / 1000;
+    assert.equal(periodKey(at(9, 30), "5min"), "2026-12-09 09:30");
+    assert.notEqual(periodKey(at(9, 30), "5min"), periodKey(at(9, 35), "5min"));
+    assert.equal(periodKey(at(9, 30), "5min"), periodKey(at(9, 30), "60min"));
 });
 
 test("periodKey groups by day, Monday-based week and month", () => {

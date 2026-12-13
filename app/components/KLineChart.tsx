@@ -23,7 +23,7 @@ import zhCN from 'date-fns/locale/zh-CN'
 import toast from "react-hot-toast";
 
 import { calculateEMA, calculateSMA } from "@/lib/indicators";
-import { mergeRealtimeBar, type Timeframe } from "@/lib/timeframe";
+import { isIntraday, mergeRealtimeBar, type Timeframe } from "@/lib/timeframe";
 
 // ── 共享 OHLC 类型，含前收盘价 ───────────────────────────────────────────────
 export type OHLCWithPrevClose = {
@@ -70,6 +70,8 @@ const getTime = (symbol: string, datetime_str: string, format_str: string): UTCT
 
 // 实时价格轮询间隔（毫秒）
 const REALTIME_POLL_INTERVAL = 30_000; // 30 秒
+// 分钟线刷新间隔（毫秒）：整个周期重新拉取，只更新尾部 bar
+const INTRADAY_POLL_INTERVAL = 60_000; // 60 秒
 
 // Main KLineChart component
 export default function KLineChart({ symbol, period = "day", onAnalysisDataAction, onCrosshairMoveAction, onLatestOHLCAction }: {
@@ -373,6 +375,71 @@ export default function KLineChart({ symbol, period = "day", onAnalysisDataActio
             realtimeTimerRef.current = setInterval(fetchRealtimePrice, REALTIME_POLL_INTERVAL);
         };
 
+        // ── 分钟线刷新：重取整个周期，只 update 尾部 bar，保持用户缩放 ─────────
+        const refreshIntradayPrices = async () => {
+            if (signal.aborted) {
+                if (realtimeTimerRef.current) {
+                    clearInterval(realtimeTimerRef.current);
+                    realtimeTimerRef.current = null;
+                }
+                return;
+            }
+            try {
+                const res = await fetch(`/api/trading-data/stock/${period}/prices?code=${symbol}`, { signal });
+                if (!res.ok) return;
+                const json = await res.json();
+                if (signal.aborted) return;
+                if (json.code !== 0 || !Array.isArray(json.data) || json.data.length === 0) return;
+
+                const bars: OhlcData[] = json.data.map((d: any) => ({
+                    time: getTime(symbol, String(d.time), 'yyyyMMddHHmmss'),
+                    open: parseFloat(d.open),
+                    high: parseFloat(d.high),
+                    low: parseFloat(d.low),
+                    close: parseFloat(d.close),
+                }));
+                const volumes = json.data.map((d: any, index: number) => ({
+                    time: bars[index].time,
+                    value: parseFloat(d.volume),
+                    color: parseFloat(d.close) >= parseFloat(d.open) ? "#16a34a" : "#ef4444",
+                }));
+
+                const data = klineDataRef.current;
+                if (data.length === 0) return;
+                const lastTs = data[data.length - 1].time as number;
+                // 从"已是最后一根"的 bar 开始替换/追加；全量早于本地末根说明无新数据
+                const start = bars.findIndex((b) => (b.time as number) >= lastTs);
+                if (start < 0) return;
+
+                for (let i = start; i < bars.length; i++) {
+                    candleSeriesRef.current?.update(bars[i]);
+                    volumeSeriesRef.current?.update(volumes[i]);
+                }
+                data.length = start;
+                data.push(...bars.slice(start));
+                const vols = volumesRef.current;
+                vols.length = start;
+                vols.push(...volumes.slice(start).map((v: { value: number }) => v.value));
+
+                const latest = bars[bars.length - 1];
+                prevCloseRef.current = bars.length >= 2 ? bars[bars.length - 2].close : 0;
+                onLatestOHLCRef.current?.({
+                    open: latest.open,
+                    high: latest.high,
+                    low: latest.low,
+                    close: latest.close,
+                    prevClose: prevCloseRef.current,
+                });
+            } catch {
+                // 网络抖动静默处理
+            }
+        };
+
+        const startIntradayPolling = () => {
+            refreshIntradayPrices().then(() => {});
+            realtimeTimerRef.current = setInterval(refreshIntradayPrices, INTRADAY_POLL_INTERVAL);
+        };
+
         const fetchRealtimePrice = async () => {
             if (signal.aborted) {
                 if (realtimeTimerRef.current) {
@@ -490,7 +557,12 @@ export default function KLineChart({ symbol, period = "day", onAnalysisDataActio
                     const statusJson = await statusRes.json();
                     const isOpen = statusJson.code === 0 && statusJson.data !== "MarketClosed";
                     if (isOpen) {
-                        startRealtimePolling();
+                        // 分钟线没有"当日快照"可合并，改为定时重取 K 线
+                        if (isIntraday(period)) {
+                            startIntradayPolling();
+                        } else {
+                            startRealtimePolling();
+                        }
                     }
                 }
 
