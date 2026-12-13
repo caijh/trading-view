@@ -337,22 +337,27 @@ export default function StockList({onSelectAction}: { onSelectAction: (stock: Wa
             <div className="flex-1 min-h-0 overflow-y-auto">
                 {filteredIndices.length > 0 && (
                     <section>
-                        <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400 bg-slate-50 border-y border-slate-100">
+                        <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 bg-slate-50 border-y border-slate-100">
                             Index ({filteredIndices.length})
                         </div>
-                        <ul className="divide-y">
+                        <ul className="grid grid-cols-2">
                             {filteredIndices.map((s) => (
                                 <li
                                     key={s.ticker}
-                                    className="p-3 hover:bg-slate-50 cursor-pointer"
-                                    onClick={() => onSelectAction(s)}
+                                    className="border-b border-slate-100 even:border-l"
                                 >
-                                    <div className="font-medium flex items-center">
-                                        <span className="mr-2" style={{ minWidth: '80px' }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => onSelectAction(s)}
+                                        className="w-full px-3 py-2 text-left cursor-pointer hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                                    >
+                                        <div className="font-mono text-[13px] font-semibold tabular-nums tracking-tight text-slate-800">
                                             {s.ticker}
-                                        </span>
-                                        <span className="text-xs text-slate-400">{s.name}</span>
-                                    </div>
+                                        </div>
+                                        <div className="mt-0.5 truncate text-[11px] text-slate-500" title={s.name}>
+                                            {s.name}
+                                        </div>
+                                    </button>
                                 </li>
                             ))}
                         </ul>
@@ -360,7 +365,7 @@ export default function StockList({onSelectAction}: { onSelectAction: (stock: Wa
                 )}
 
                 <section>
-                    <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400 bg-slate-50 border-y border-slate-100">
+                    <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 bg-slate-50 border-y border-slate-100">
                         Stock ({filtered.length})
                     </div>
 
