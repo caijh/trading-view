@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import KLineChart, { OHLCWithPrevClose } from "@/app/components/KLineChart";
+import { parseTimeframe, TIMEFRAMES, type Timeframe } from "@/lib/timeframe";
 import StockList from "@/app/components/StockList";
 import NewsPanel from "@/app/components/NewsPanel";
 import toast, { Toaster } from "react-hot-toast";
@@ -10,6 +11,8 @@ import toast, { Toaster } from "react-hot-toast";
 export default function Chart() {
     const searchParams = useSearchParams();
     const code = searchParams.get("code");
+    // K 线周期：支持 URL ?period=week 直接打开周线
+    const [period, setPeriod] = useState<Timeframe>(() => parseTimeframe(searchParams.get("period")));
 
     const [symbol, setSymbol] = useState<{ ticker: string; name: string }>({
         ticker: "SPX.NS",
@@ -50,8 +53,20 @@ export default function Chart() {
         setLatestOHLC(data);
     };
 
+    // 切换周期：清空旧周期的 OHLC / 分析结果，由 KLineChart 重新加载
+    const changePeriod = (next: Timeframe) => {
+        if (next === period) return;
+        setPeriod(next);
+        setAnalysisData(null);
+        setOhlcData(null);
+        setLatestOHLC(null);
+    };
+
     // 鼠标悬停时优先展示悬停数据，否则展示最新 OHLC
     const displayOHLC = ohlcData || latestOHLC;
+
+    // 分析弹窗以服务端返回的周期为准（旧后端没有该字段时回退到当前选择）
+    const analysisPeriod: Timeframe = analysisData?.k_type ? parseTimeframe(analysisData.k_type) : period;
 
     // ── 涨跌幅计算工具 ────────────────────────────────────────────────────────
     const calcChange = (ohlc: OHLCWithPrevClose) => {
@@ -209,7 +224,21 @@ export default function Chart() {
                                     >
                                         <i className="fas fa-chart-line"></i>
                                     </button>
-                                    <div className="text-sm text-slate-500">1D</div>
+                                    <div className="flex items-center rounded-md border border-slate-300 overflow-hidden"
+                                         role="group" aria-label="K 线周期">
+                                        {TIMEFRAMES.map((tf) => (
+                                            <button
+                                                key={tf.value}
+                                                type="button"
+                                                className={`text-sm px-2.5 py-1 transition-colors ${period === tf.value ? 'bg-blue-500 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
+                                                onClick={() => changePeriod(tf.value)}
+                                                title={tf.title}
+                                                aria-pressed={period === tf.value}
+                                            >
+                                                {tf.label}
+                                            </button>
+                                        ))}
+                                    </div>
                                     <button
                                         className="text-sm text-slate-600 bg-white border border-slate-300 px-2.5 py-1 rounded-md hover:bg-slate-50 hover:border-slate-400 transition-colors"
                                         onClick={() => setShowNews(true)}
@@ -224,6 +253,7 @@ export default function Chart() {
                         <div className="flex-1 min-h-0 p-4">
                             <KLineChart
                                 symbol={symbol.ticker}
+                                period={period}
                                 onAnalysisDataAction={handleAnalysisData}
                                 onCrosshairMoveAction={handleCrosshairMove}
                                 onLatestOHLCAction={handleLatestOHLC}
@@ -295,6 +325,10 @@ export default function Chart() {
                     <div
                         className="absolute left-[58%] transform -translate-x-1/2 top-16 bg-white p-4 rounded-lg shadow-lg z-10">
                         <div className="space-y-2 text-left">
+                            <div className="flex justify-between">
+                                <div><strong>Timeframe:</strong></div>
+                                <div>{TIMEFRAMES.find((t) => t.value === analysisPeriod)?.title ?? analysisPeriod}</div>
+                            </div>
                             <div className="flex justify-between items-center">
                                 <div><strong>Trending:</strong></div>
                                 <div className="flex items-center gap-1">
@@ -325,12 +359,12 @@ export default function Chart() {
                             </div>
                             <div className="flex justify-between">
                                 <div><strong>Training Model Signal:</strong></div>
-                                <div>{analysisData.training_model_signal}</div>
+                                <div>{analysisPeriod === "day" ? analysisData.training_model_signal : "--（仅日线）"}</div>
                             </div>
                             <div className="flex justify-between">
                                 <div><strong>Model Confidence:</strong></div>
                                 <div className="font-medium">
-                                    {typeof analysisData.training_model_confidence === 'number'
+                                    {analysisPeriod === "day" && typeof analysisData.training_model_confidence === 'number'
                                         ? (analysisData.training_model_confidence * 100).toFixed(1) + '%'
                                         : '--'}
                                 </div>

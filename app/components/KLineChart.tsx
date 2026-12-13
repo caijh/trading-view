@@ -23,6 +23,7 @@ import zhCN from 'date-fns/locale/zh-CN'
 import toast from "react-hot-toast";
 
 import { calculateEMA, calculateSMA } from "@/lib/indicators";
+import { mergeRealtimeBar, type Timeframe } from "@/lib/timeframe";
 
 // ── 共享 OHLC 类型，含前收盘价 ───────────────────────────────────────────────
 export type OHLCWithPrevClose = {
@@ -71,8 +72,9 @@ const getTime = (symbol: string, datetime_str: string, format_str: string): UTCT
 const REALTIME_POLL_INTERVAL = 30_000; // 30 秒
 
 // Main KLineChart component
-export default function KLineChart({ symbol, onAnalysisDataAction, onCrosshairMoveAction, onLatestOHLCAction }: {
+export default function KLineChart({ symbol, period = "day", onAnalysisDataAction, onCrosshairMoveAction, onLatestOHLCAction }: {
     symbol: string,
+    period?: Timeframe,
     onAnalysisDataAction: (data: any) => void,
     onCrosshairMoveAction?: (data: OHLCWithPrevClose | null) => void,
     onLatestOHLCAction?: (data: OHLCWithPrevClose | null) => void
@@ -93,6 +95,8 @@ export default function KLineChart({ symbol, onAnalysisDataAction, onCrosshairMo
     const sma50SeriesRef = useRef<ISeriesApi<"Line"> | undefined>(undefined);
 
     const klineDataRef = useRef<OhlcData[]>([]);
+    // 与 klineDataRef 一一对应的成交量；周/月线合并实时 bar 时沿用原值
+    const volumesRef = useRef<number[]>([]);
 
     // ── 价格提醒：存储需要监控的价位 ─────────────────────────────────────────
     const alertPricesRef = useRef<{
@@ -277,33 +281,56 @@ export default function KLineChart({ symbol, onAnalysisDataAction, onCrosshairMo
         const applyRealtimePrice = (priceData: any) => {
             if (!candleSeriesRef.current || !volumeSeriesRef.current) return;
 
+            // 实时接口返回"当日"快照：日线直接替换当日 bar；周/月线并入当前周期 bar
+            // （开盘保留、高低取极值、收盘取最新），跨入新周期时追加新 bar。
             const dateStr = priceData.time.split(' ')[0] + ' 09:30:00';
-            const ts = getTime(symbol, dateStr, 'yyyy-MM-dd HH:mm:ss');
+            const realtimeTs = getTime(symbol, dateStr, 'yyyy-MM-dd HH:mm:ss');
 
-            const updatedCandle: OhlcData = {
-                time: ts,
+            const realtimeCandle = {
+                time: realtimeTs as number,
                 open:  parseFloat(priceData.open),
                 high:  parseFloat(priceData.high),
                 low:   parseFloat(priceData.low),
                 close: parseFloat(priceData.close),
             };
 
+            const data = klineDataRef.current;
+            const lastBar = data[data.length - 1];
+            const merged = mergeRealtimeBar(
+                lastBar ? { ...lastBar, time: lastBar.time as number } : undefined,
+                realtimeCandle,
+                period,
+            );
+            if (!merged) return; // 快照早于已有最后一根 bar（过期数据），忽略
+
+            const updatedCandle: OhlcData = { ...merged.bar, time: merged.bar.time as UTCTimestamp };
+            const ts = updatedCandle.time as UTCTimestamp;
+
+            // 周/月线：快照只有当日成交量，无法与周期内已有成交量正确累加，合并时沿用原值
+            const realtimeVolume = parseFloat(priceData.volume);
+            const volumes = volumesRef.current;
+            const volume = merged.sameBar && period !== "day"
+                ? (volumes[volumes.length - 1] ?? realtimeVolume)
+                : realtimeVolume;
+
             candleSeriesRef.current.update(updatedCandle);
             volumeSeriesRef.current.update({
                 time: ts,
-                value: parseFloat(priceData.volume),
+                value: volume,
                 color: updatedCandle.close >= updatedCandle.open ? "#16a34a" : "#ef4444",
             });
 
             // ── 价格提醒检测 ───────────────────────────────────────────────────
-            checkPriceAlerts(updatedCandle);
+            // 用当日区间判断是否触及价位（周/月线 bar 区间过宽，会误报）
+            checkPriceAlerts({ ...realtimeCandle, time: realtimeTs });
 
             // ── 同步更新本地缓存 ─────────────────────────────────────────────────
-            const idx = klineDataRef.current.findIndex(d => d.time === ts);
-            if (idx >= 0) {
-                klineDataRef.current[idx] = updatedCandle;
+            if (merged.sameBar) {
+                data[data.length - 1] = updatedCandle;
+                volumes[volumes.length - 1] = volume;
             } else {
-                klineDataRef.current.push(updatedCandle);
+                data.push(updatedCandle);
+                volumes.push(volume);
             }
 
             // ── 更新均线（只 update 最新一个点，不做全量 setData）────────────────
@@ -355,9 +382,11 @@ export default function KLineChart({ symbol, onAnalysisDataAction, onCrosshairMo
                 return;
             }
             try {
-                const res = await fetch(`/api/trading-data/stock/price?code=${symbol}`);
+                const res = await fetch(`/api/trading-data/stock/price?code=${symbol}`, { signal });
                 if (!res.ok) return;
                 const json = await res.json();
+                // 请求期间切换了 symbol/周期：丢弃迟到的响应，避免把旧周期的数据并进新图
+                if (signal.aborted) return;
                 if (json.code === 0 && json.data) {
                     let open = parseFloat(json.data.open)
                     if (open > 0) {
@@ -372,7 +401,7 @@ export default function KLineChart({ symbol, onAnalysisDataAction, onCrosshairMo
         // ── 主流程：加载历史 K 线 ────────────────────────────────────────────
         const fetchData = async () => {
             try {
-                const response = await fetch(`/api/trading-data/stock/day/prices?code=${symbol}`, { signal });
+                const response = await fetch(`/api/trading-data/stock/${period}/prices?code=${symbol}`, { signal });
                 if (!response.ok) {
                     toast.error(`HTTP error! status: ${response.status}`);
                     return;
@@ -409,6 +438,7 @@ export default function KLineChart({ symbol, onAnalysisDataAction, onCrosshairMo
                 candleSeriesRef.current?.setData(klineData);
                 volumeSeriesRef.current?.setData(volumeData);
                 klineDataRef.current = klineData;
+                volumesRef.current = volumeData.map((v: { value: number }) => v.value);
 
                 prevCloseRef.current = klineData.length >= 2
                     ? klineData[klineData.length - 2].close
@@ -466,7 +496,7 @@ export default function KLineChart({ symbol, onAnalysisDataAction, onCrosshairMo
 
                 // ── 分析接口：画支撑/阻力/转折点 ─────────────────────────────
                 const analysisRes = await fetch(
-                    `/api/trading-plus/analysis/stock?code=${symbol}`,
+                    `/api/trading-plus/analysis/stock?period=${period}&code=${symbol}`,
                     { signal }
                 );
                 if (signal.aborted) return;
@@ -628,7 +658,7 @@ export default function KLineChart({ symbol, onAnalysisDataAction, onCrosshairMo
                 realtimeTimerRef.current = null;
             }
         };
-    }, [symbol]);
+    }, [symbol, period]);
 
     // ── JSX：只需一个容器 div ────────────────────────────────────────────────
     return (
