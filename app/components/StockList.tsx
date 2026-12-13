@@ -349,9 +349,9 @@ export default function StockList({onSelectAction}: { onSelectAction: (stock: Wa
                                     <button
                                         type="button"
                                         onClick={() => onSelectAction(s)}
-                                        className="w-full px-3 py-2 text-left cursor-pointer hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                                        className="w-full px-3 py-2 text-left cursor-pointer hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                                     >
-                                        <div className="font-mono text-[13px] font-semibold tabular-nums tracking-tight text-slate-800">
+                                        <div className="truncate font-mono text-[13px] font-semibold tabular-nums tracking-tight text-slate-800" title={s.ticker}>
                                             {s.ticker}
                                         </div>
                                         <div className="mt-0.5 truncate text-[11px] text-slate-500" title={s.name}>
@@ -366,7 +366,7 @@ export default function StockList({onSelectAction}: { onSelectAction: (stock: Wa
 
                 <section>
                     <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 bg-slate-50 border-y border-slate-100">
-                        Stock ({filtered.length})
+                        Stock{!loading && !error ? ` (${filtered.length})` : ""}
                     </div>
 
                     {loading ? (
@@ -467,7 +467,7 @@ export default function StockList({onSelectAction}: { onSelectAction: (stock: Wa
                         </ul>
                     ) : (
                         <div className="p-6 text-center text-sm text-slate-500">
-                            {query.trim() ? "没有匹配的股票" : "未找到股票数据"}
+                            {query.trim() || strategyFilter !== "All" ? "没有匹配的股票" : "未找到股票数据"}
                         </div>
                     )}
                 </section>

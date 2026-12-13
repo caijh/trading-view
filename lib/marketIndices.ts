@@ -7,6 +7,7 @@ export interface WatchlistSymbol {
  * Watchlist 中固定展示的常见指数。
  *
  * 顺序即展示顺序；点击后由图表组件按 ticker 加载对应 K 线。
+ * 注意：public/h5/stocklist.html 中的 INDEXES 是同一份列表，修改时请同步。
  */
 export const MARKET_INDICES: WatchlistSymbol[] = [
     { ticker: "IXIC.NS", name: "纳斯达克综合指数" },

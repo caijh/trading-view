@@ -18,7 +18,9 @@
     #indexList{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
     #indexList .section-title{grid-column:1/-1;border-top:1px solid #eef2f7}
     #indexList li.item{padding:8px 10px;align-items:flex-start}
+    /* 标题是第 1 个子元素，指数项从第 2 个开始，因此左列是偶数子元素 */
     #indexList li.item:nth-child(2n){border-right:1px solid #f1f5f9}
+    #indexList li.item:focus-visible{outline:2px solid #3b82f6;outline-offset:-2px}
     #indexList li.item .ticker{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;font-weight:600;color:#1e293b}
     #indexList li.item .muted{font-size:12px;color:#64748b;margin-top:1px}
     li.item{display:flex;justify-content:space-between;gap:4px;padding:6px 10px;align-items:center;border-bottom:1px solid #f1f5f9;cursor:pointer}
@@ -101,6 +103,7 @@
     const strategyFilterEl = document.getElementById('strategyFilter');
     const indexListEl = document.getElementById('indexList');
 
+    // 与 lib/marketIndices.ts 的 MARKET_INDICES 保持一致
     // Watchlist 中固定展示的常见指数，顺序即展示顺序
     const INDEXES = [
       { ticker: 'IXIC.NS', name: '纳斯达克综合指数' },
@@ -191,6 +194,8 @@
       filtered.forEach(s=>{
         const li = document.createElement('li');
         li.className = 'item';
+        li.tabIndex = 0;
+        li.setAttribute('role', 'button');
         li.innerHTML = `
           <div class="left">
             <div class="ticker">${s.ticker}</div>
@@ -198,6 +203,12 @@
           </div>
         `;
         li.addEventListener('click',()=>{ fetchAnalysis(s.ticker); });
+        li.addEventListener('keydown',(e)=>{
+          if(e.key === 'Enter' || e.key === ' '){
+            e.preventDefault();
+            fetchAnalysis(s.ticker);
+          }
+        });
         indexListEl.appendChild(li);
       });
     }
