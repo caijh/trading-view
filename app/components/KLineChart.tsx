@@ -23,7 +23,7 @@ import zhCN from 'date-fns/locale/zh-CN'
 import toast from "react-hot-toast";
 
 import { calculateEMA, calculateSMA } from "@/lib/indicators";
-import { isIntraday, mergeRealtimeBar, type Timeframe } from "@/lib/timeframe";
+import { dayRange, isIntraday, mergeRealtimeBar, tailMergeStart, type Timeframe } from "@/lib/timeframe";
 
 // ── 共享 OHLC 类型，含前收盘价 ───────────────────────────────────────────────
 export type OHLCWithPrevClose = {
@@ -66,6 +66,28 @@ const getTime = (symbol: string, datetime_str: string, format_str: string): UTCT
     // 减去本地时区偏移，使图表显示"本地时间"而非 UTC（修复 UTC+8 少显示 8 小时的问题）。
     const offsetMs = time.getTimezoneOffset() * 60 * 1000; // UTC+8 → -480 * 60000
     return Math.floor((time.getTime() - offsetMs) / 1000) as UTCTimestamp;
+};
+
+type ParsedPriceRows = {
+    bars: OhlcData[];
+    volumes: { time: Time; value: number; color: string }[];
+};
+
+/** 把接口返回的 K 线行解析成图表 K 线与成交量数据。 */
+const parsePriceRows = (symbol: string, rows: any[]): ParsedPriceRows => {
+    const bars: OhlcData[] = rows.map((d: any) => ({
+        time: getTime(symbol, String(d.time), 'yyyyMMddHHmmss'),
+        open: parseFloat(d.open),
+        high: parseFloat(d.high),
+        low: parseFloat(d.low),
+        close: parseFloat(d.close),
+    }));
+    const volumes = rows.map((d: any, index: number) => ({
+        time: bars[index].time,
+        value: parseFloat(d.volume),
+        color: parseFloat(d.close) >= parseFloat(d.open) ? "#16a34a" : "#ef4444",
+    }));
+    return { bars, volumes };
 };
 
 // 实时价格轮询间隔（毫秒）
@@ -279,6 +301,28 @@ export default function KLineChart({ symbol, period = "day", onAnalysisDataActio
             check('stopLoss',   alerts.stopLoss,   '触及止损价',  '⛔', { background: '#fff7ed', color: '#9a3412', border: '1px solid #fdba74' });
         };
 
+        // ── 更新均线尾部：从 fromIndex 起逐点 update，不做全量 setData ─────────
+        // 分钟线一次刷新可能补进多根 bar，必须把每个新点都画出来，否则中间点会停留在旧值。
+        const updateIndicatorTail = (data: OhlcData[], fromIndex: number) => {
+            if (data.length === 0) return;
+            const start = Math.max(0, fromIndex);
+            const ema5All = calculateEMA(data, 5);
+            const sma20All = calculateSMA(data, 20); // 下标 i 对应 sma20All[i - 19]
+            const sma50All = calculateSMA(data, 50); // 下标 i 对应 sma50All[i - 49]
+
+            for (let i = start; i < data.length; i++) {
+                if (eam5SeriesRef.current && ema5All[i]) {
+                    eam5SeriesRef.current.update(ema5All[i] as any);
+                }
+                if (sma20SeriesRef.current && i >= 19 && sma20All[i - 19]) {
+                    sma20SeriesRef.current.update(sma20All[i - 19] as any);
+                }
+                if (sma50SeriesRef.current && i >= 49 && sma50All[i - 49]) {
+                    sma50SeriesRef.current.update(sma50All[i - 49] as any);
+                }
+            }
+        };
+
         // ── 实时价格：用接口数据更新/追加最新一根日线 ──────────────────────
         const applyRealtimePrice = (priceData: any) => {
             if (!candleSeriesRef.current || !volumeSeriesRef.current) return;
@@ -339,22 +383,7 @@ export default function KLineChart({ symbol, period = "day", onAnalysisDataActio
             // 实时点是"形成中"的 bar，仅作图表预览；服务端返回的历史序列只含已收盘
             // bar，重新加载后以服务端为准。该点不进入任何交易决策/持久化路径。
             const latestKline = klineDataRef.current;
-
-            if (eam5SeriesRef.current && latestKline.length >= 1) {
-                const ema5All = calculateEMA(latestKline, 5);
-                const last = ema5All[ema5All.length - 1];
-                if (last) eam5SeriesRef.current.update(last as any);
-            }
-
-            if (sma20SeriesRef.current && latestKline.length >= 20) {
-                const sum = latestKline.slice(-20).reduce((acc, d) => acc + d.close, 0);
-                sma20SeriesRef.current.update({ time: ts, value: sum / 20 } as any);
-            }
-
-            if (sma50SeriesRef.current && latestKline.length >= 50) {
-                const sum = latestKline.slice(-50).reduce((acc, d) => acc + d.close, 0);
-                sma50SeriesRef.current.update({ time: ts, value: sum / 50 } as any);
-            }
+            updateIndicatorTail(latestKline, latestKline.length - 1);
 
             prevCloseRef.current = latestKline.length >= 2
                 ? latestKline[latestKline.length - 2].close
@@ -391,37 +420,40 @@ export default function KLineChart({ symbol, period = "day", onAnalysisDataActio
                 if (signal.aborted) return;
                 if (json.code !== 0 || !Array.isArray(json.data) || json.data.length === 0) return;
 
-                const bars: OhlcData[] = json.data.map((d: any) => ({
-                    time: getTime(symbol, String(d.time), 'yyyyMMddHHmmss'),
-                    open: parseFloat(d.open),
-                    high: parseFloat(d.high),
-                    low: parseFloat(d.low),
-                    close: parseFloat(d.close),
-                }));
-                const volumes = json.data.map((d: any, index: number) => ({
-                    time: bars[index].time,
-                    value: parseFloat(d.volume),
-                    color: parseFloat(d.close) >= parseFloat(d.open) ? "#16a34a" : "#ef4444",
-                }));
+                const { bars, volumes } = parsePriceRows(symbol, json.data);
 
                 const data = klineDataRef.current;
-                if (data.length === 0) return;
-                const lastTs = data[data.length - 1].time as number;
-                // 从"已是最后一根"的 bar 开始替换/追加；全量早于本地末根说明无新数据
-                const start = bars.findIndex((b) => (b.time as number) >= lastTs);
-                if (start < 0) return;
+                const merge = tailMergeStart(data, bars);
+                if (!merge) return;
 
-                for (let i = start; i < bars.length; i++) {
+                // 从 fetched 的 fetchedStart 开始覆盖/追加；本地按时间截到 localCut，
+                // 避免服务端窗口滑动时按下标截断造成丢 bar。
+                for (let i = merge.fetchedStart; i < bars.length; i++) {
                     candleSeriesRef.current?.update(bars[i]);
                     volumeSeriesRef.current?.update(volumes[i]);
                 }
-                data.length = start;
-                data.push(...bars.slice(start));
+                data.length = merge.localCut;
+                data.push(...bars.slice(merge.fetchedStart));
                 const vols = volumesRef.current;
-                vols.length = start;
-                vols.push(...volumes.slice(start).map((v: { value: number }) => v.value));
+                vols.length = merge.localCut;
+                vols.push(...volumes.slice(merge.fetchedStart).map((v) => v.value));
 
                 const latest = bars[bars.length - 1];
+                // 本地从 localCut 起都是本次新覆盖/追加的 bar，均线逐点补齐
+                updateIndicatorTail(data, merge.localCut);
+
+                // 分钟线没有"当日快照"，仍按最后一根所在交易日的区间检查提醒
+                const todayRange = dayRange(bars);
+                if (todayRange) {
+                    checkPriceAlerts({
+                        time: latest.time,
+                        open: latest.open,
+                        high: todayRange.high,
+                        low: todayRange.low,
+                        close: latest.close,
+                    });
+                }
+
                 prevCloseRef.current = bars.length >= 2 ? bars[bars.length - 2].close : 0;
                 onLatestOHLCRef.current?.({
                     open: latest.open,
@@ -436,7 +468,7 @@ export default function KLineChart({ symbol, period = "day", onAnalysisDataActio
         };
 
         const startIntradayPolling = () => {
-            refreshIntradayPrices().then(() => {});
+            // 初始 K 线已由 fetchData 加载，首轮刷新交给 60 秒后的 interval
             realtimeTimerRef.current = setInterval(refreshIntradayPrices, INTRADAY_POLL_INTERVAL);
         };
 
@@ -480,19 +512,7 @@ export default function KLineChart({ symbol, period = "day", onAnalysisDataActio
                     return;
                 }
 
-                const klineData: OhlcData[] = data.data.map((d: any) => ({
-                    time: getTime(symbol, String(d.time), 'yyyyMMddHHmmss'),
-                    open: parseFloat(d.open),
-                    high: parseFloat(d.high),
-                    low: parseFloat(d.low),
-                    close: parseFloat(d.close),
-                }));
-
-                const volumeData = data.data.map((d: any, index: number) => ({
-                    time: klineData[index].time,
-                    value: parseFloat(d.volume),
-                    color: parseFloat(d.close) >= parseFloat(d.open) ? "#16a34a" : "#ef4444",
-                }));
+                const { bars: klineData, volumes: volumeData } = parsePriceRows(symbol, data.data);
 
                 clearOverlays();
 
@@ -555,6 +575,7 @@ export default function KLineChart({ symbol, period = "day", onAnalysisDataActio
 
                 if (statusRes.ok) {
                     const statusJson = await statusRes.json();
+                    if (signal.aborted) return;
                     const isOpen = statusJson.code === 0 && statusJson.data !== "MarketClosed";
                     if (isOpen) {
                         // 分钟线没有"当日快照"可合并，改为定时重取 K 线

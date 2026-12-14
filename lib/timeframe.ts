@@ -42,10 +42,15 @@ const ALIASES: Record<string, Timeframe> = {
     month: "month", "1m": "month",
 };
 
+/** 解析 URL / 外部输入的周期，未知值返回 undefined。 */
+export function tryParseTimeframe(value: string | null | undefined): Timeframe | undefined {
+    if (!value) return undefined;
+    return ALIASES[value.trim().toLowerCase()];
+}
+
 /** 解析 URL / 外部输入的周期，未知值回退为日线。 */
 export function parseTimeframe(value: string | null | undefined): Timeframe {
-    if (!value) return DEFAULT_TIMEFRAME;
-    return ALIASES[value.trim().toLowerCase()] ?? DEFAULT_TIMEFRAME;
+    return tryParseTimeframe(value) ?? DEFAULT_TIMEFRAME;
 }
 
 export interface Bar {
@@ -74,10 +79,51 @@ export function periodKey(time: number, timeframe: Timeframe): string {
         const daysSinceMonday = (d.getUTCDay() + 6) % 7;
         return ymd(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - daysSinceMonday)));
     }
-    if (isIntraday(timeframe)) {
-        return `${ymd(d)} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
-    }
     return ymd(d);
+}
+
+/**
+ * 取最后一根 bar 所在交易日的 [最低价, 最高价]。
+ *
+ * 分钟线刷新只有零散的分钟 bar，价格提醒仍应按"当日区间"判断，
+ * 因此先按 UTC 日期（即交易所挂钟日期）过滤，再取极值。
+ */
+export function dayRange(
+    bars: readonly { time: unknown; low: number; high: number }[],
+): { low: number; high: number } | null {
+    if (bars.length === 0) return null;
+    const day = periodKey(Number(bars[bars.length - 1].time), "day");
+    let low = Infinity;
+    let high = -Infinity;
+    for (const bar of bars) {
+        if (periodKey(Number(bar.time), "day") !== day) continue;
+        low = Math.min(low, bar.low);
+        high = Math.max(high, bar.high);
+    }
+    return Number.isFinite(low) && Number.isFinite(high) ? { low, high } : null;
+}
+
+/**
+ * 计算把新拉取的序列合并进本地缓存时的截断位置。
+ *
+ * 不能直接拿"fetched 里的下标"截断本地数组：服务端可能返回固定长度的
+ * 滑动窗口（本地 t0..t799，下次返回 t1..t800），两边下标并不对应。
+ * 这里按时间对齐：
+ *   - fetchedStart：fetched 中第一根不早于本地最后一根的 bar；
+ *   - localCut：local 中第一根不早于 cutTime 的 bar（找不到则追加到末尾）。
+ * 调用方用 localCut 截断本地 K 线/成交量数组，再 push fetched 的尾段。
+ */
+export function tailMergeStart(
+    local: readonly { time: unknown }[],
+    fetched: readonly { time: unknown }[],
+): { localCut: number; fetchedStart: number } | null {
+    if (local.length === 0 || fetched.length === 0) return null;
+    const lastLocalTime = Number(local[local.length - 1].time);
+    const fetchedStart = fetched.findIndex((bar) => Number(bar.time) >= lastLocalTime);
+    if (fetchedStart < 0) return null;
+    const cutTime = Number(fetched[fetchedStart].time);
+    const localCut = local.findIndex((bar) => Number(bar.time) >= cutTime);
+    return { localCut: localCut < 0 ? local.length : localCut, fetchedStart };
 }
 
 /**

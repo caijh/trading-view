@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import KLineChart, { OHLCWithPrevClose } from "@/app/components/KLineChart";
-import { parseTimeframe, TIMEFRAMES, type Timeframe } from "@/lib/timeframe";
+import { parseTimeframe, tryParseTimeframe, TIMEFRAMES, type Timeframe } from "@/lib/timeframe";
 import StockList from "@/app/components/StockList";
 import NewsPanel from "@/app/components/NewsPanel";
 import toast, { Toaster } from "react-hot-toast";
@@ -66,7 +66,7 @@ export default function Chart() {
     const displayOHLC = ohlcData || latestOHLC;
 
     // 分析弹窗以服务端返回的周期为准（旧后端没有该字段时回退到当前选择）
-    const analysisPeriod: Timeframe = analysisData?.k_type ? parseTimeframe(analysisData.k_type) : period;
+    const analysisPeriod: Timeframe = tryParseTimeframe(analysisData?.k_type) ?? period;
 
     // ── 涨跌幅计算工具 ────────────────────────────────────────────────────────
     const calcChange = (ohlc: OHLCWithPrevClose) => {

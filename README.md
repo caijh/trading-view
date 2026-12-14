@@ -20,6 +20,20 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## K 线周期
+
+图表支持以下周期，可通过 URL `?period=` 指定（大小写不敏感，未知值回退为日线）：
+
+| 参数 | 含义 |
+| --- | --- |
+| `5min` / `5m` | 5 分钟线 |
+| `15min` / `15m` | 15 分钟线 |
+| `30min` / `30m` | 30 分钟线 |
+| `60min` / `60m` / `1h` | 60 分钟线 |
+| `day` / `d` / `1d` | 日线（默认） |
+| `week` / `w` / `1w` | 周线 |
+| `month` / `1m` | 月线 |
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
